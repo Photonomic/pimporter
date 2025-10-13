@@ -8,7 +8,7 @@ PLIST_FILE = com.Photonomic.photoimporter.plist
 INSTALL_DIR = ~/Library/LaunchAgents
 BIN_INSTALL_DIR = /usr/local/bin
 WATCH_DIR = /Users/matt/Pictures/Leica/Exports  # <<<<<<  Change this to your desired directory >>>>>>>
-ALBUM_NAME = "InstagramMe"   # <<<<< CHANGE THIS TO YOUR ALBUM NAME >>>>>>>>
+ALBUM_NAME = InstagramMe   # <<<<< CHANGE THIS TO YOUR ALBUM NAME >>>>>>>>
 
 # Targets
 .PHONY: all build install create-service clean
