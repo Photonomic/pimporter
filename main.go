@@ -2,11 +2,14 @@ package main
 
 import (
 	"fmt"
-	"github.com/fsnotify/fsnotify"
-	"github.com/spf13/cobra"
 	"log"
 	"os"
 	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/fsnotify/fsnotify"
+	"github.com/spf13/cobra"
 )
 
 var (
@@ -88,4 +91,31 @@ func deleteFile(filePath string) {
 	} else {
 		fmt.Printf("Successfully deleted %s\n", filePath)
 	}
+}
+
+// debouncer collapses rapid repeated triggers for the same path into a single
+// callback fired after the path has been quiet for `delay`.
+type debouncer struct {
+	mu     sync.Mutex
+	timers map[string]*time.Timer
+	delay  time.Duration
+	fn     func(string)
+}
+
+func newDebouncer(delay time.Duration, fn func(string)) *debouncer {
+	return &debouncer{timers: map[string]*time.Timer{}, delay: delay, fn: fn}
+}
+
+func (d *debouncer) trigger(path string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if t, ok := d.timers[path]; ok {
+		t.Stop()
+	}
+	d.timers[path] = time.AfterFunc(d.delay, func() {
+		d.mu.Lock()
+		delete(d.timers, path)
+		d.mu.Unlock()
+		d.fn(path)
+	})
 }
