@@ -3,8 +3,10 @@ package main
 import (
 	"fmt"
 	"log"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -16,22 +18,32 @@ var (
 	watchDir   string
 	albumName  string
 	borderSize int
+	filmStyle  string
 )
 
 func main() {
-	var rootCmd = &cobra.Command{
+	rootCmd := &cobra.Command{
 		Use:   "pimporter",
-		Short: "A tool to import JPG files into a specific album in Photos on macOS",
-		Run: func(cmd *cobra.Command, args []string) {
-			if err := watchDirectory(watchDir); err != nil {
-				log.Fatalf("Error watching directory: %v", err)
+		Short: "Import JPG files into a Photos album on macOS, with optional film borders",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			borderEnabled := cmd.Flags().Changed("border")
+			if borderEnabled && !validStyles[filmStyle] {
+				return fmt.Errorf("invalid --film-style %q (want none|line|carrier|brush|rebate)", filmStyle)
 			}
+			paper := borderSize
+			if paper <= 0 {
+				paper = 50
+			}
+			opts := BorderOptions{PaperPx: paper, Style: filmStyle}
+			return watchDirectory(watchDir, albumName, borderEnabled, opts)
 		},
 	}
 
 	rootCmd.Flags().StringVarP(&watchDir, "watch", "w", "", "Directory to watch for JPG files")
 	rootCmd.Flags().StringVarP(&albumName, "album", "a", "", "Album to import JPG files into")
-	rootCmd.Flags().IntVarP(&borderSize, "border", "b", -1, "Add a white border (default 50px if no value)")
+	rootCmd.Flags().IntVarP(&borderSize, "border", "b", -1, "Add a white paper border N px wide (default 50)")
+	rootCmd.Flags().Lookup("border").NoOptDefVal = "50"
+	rootCmd.Flags().StringVar(&filmStyle, "film-style", "carrier", "Film edge style: none|line|carrier|brush|rebate")
 	rootCmd.MarkFlagRequired("watch")
 	rootCmd.MarkFlagRequired("album")
 
@@ -41,14 +53,22 @@ func main() {
 	}
 }
 
-func watchDirectory(dir string) error {
+func watchDirectory(dir, album string, borderEnabled bool, opts BorderOptions) error {
+	if borderEnabled {
+		if _, err := findImageMagick(); err != nil {
+			return err // fail fast: a border was requested but IM is missing
+		}
+	}
+
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
 		return err
 	}
 	defer watcher.Close()
 
-	done := make(chan bool)
+	d := newDebouncer(750*time.Millisecond, func(path string) {
+		processFile(path, album, borderEnabled, opts)
+	})
 
 	go func() {
 		for {
@@ -57,31 +77,73 @@ func watchDirectory(dir string) error {
 				if !ok {
 					return
 				}
-				if event.Op&fsnotify.Write == fsnotify.Write || event.Op&fsnotify.Create == fsnotify.Create {
-					if filepath.Ext(event.Name) == ".jpg" {
-						fmt.Printf("Detected change in: %s\n", event.Name)
-						if err := importToPhotos(event.Name, albumName); err != nil {
-							log.Println(err)
-						} else {
-							deleteFile(event.Name)
-						}
-					}
+				if event.Op&(fsnotify.Write|fsnotify.Create) == 0 {
+					continue
+				}
+				ext := strings.ToLower(filepath.Ext(event.Name))
+				if ext == ".jpg" || ext == ".jpeg" {
+					d.trigger(event.Name)
 				}
 			case err, ok := <-watcher.Errors:
 				if !ok {
 					return
 				}
-				log.Println("Error:", err)
+				log.Println("watch error:", err)
 			}
 		}
 	}()
 
-	err = watcher.Add(dir)
-	if err != nil {
+	if err := watcher.Add(dir); err != nil {
 		return err
 	}
-	<-done
-	return nil
+	select {} // block forever
+}
+
+// processFile borders (optionally) and imports a single file, deleting the
+// original only after a successful import. The source is never modified.
+func processFile(path, album string, borderEnabled bool, opts BorderOptions) {
+	if !waitForStableSize(path, 300*time.Millisecond, 10) {
+		log.Printf("file never settled, skipping: %s", path)
+		return
+	}
+
+	finalPath := path
+	if borderEnabled {
+		tmp := filepath.Join(os.TempDir(),
+			fmt.Sprintf("pimporter-%d-%s", rand.Int64(), filepath.Base(path)))
+		if err := ApplyFilmBorder(path, tmp, opts); err != nil {
+			log.Printf("border failed for %s (leaving original untouched): %v", path, err)
+			return
+		}
+		defer os.Remove(tmp)
+		finalPath = tmp
+	}
+
+	fmt.Printf("Importing: %s\n", path)
+	if err := importToPhotos(finalPath, album); err != nil {
+		log.Printf("import failed for %s: %v", path, err)
+		return
+	}
+	fmt.Printf("Imported %s into album %q\n", path, album)
+	deleteFile(path) // delete the original only on success
+}
+
+// waitForStableSize returns true once the file size is unchanged across two
+// consecutive checks, polling up to maxChecks times.
+func waitForStableSize(path string, interval time.Duration, maxChecks int) bool {
+	var last int64 = -1
+	for i := 0; i < maxChecks; i++ {
+		fi, err := os.Stat(path)
+		if err != nil {
+			return false
+		}
+		if fi.Size() == last {
+			return true
+		}
+		last = fi.Size()
+		time.Sleep(interval)
+	}
+	return true
 }
 
 func deleteFile(filePath string) {
