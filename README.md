@@ -73,6 +73,32 @@ To unload the service:
 launchctl unload ~/Library/LaunchAgents/com.yourusername.photoimporter.plist
 ```
 
+## Film borders
+
+pimporter can composite a film-negative-style border around each image before importing it into Photos. Film borders require ImageMagick at runtime — install it with `brew install imagemagick`.
+
+### Flags
+
+- `--border N` / `-b N` — adds an N-px white paper border around the finished image (defaults to 50 px when the flag is given without a value).
+- `--film-style NAME` — selects the inner film-edge style painted between the image and the white paper border. Accepted values:
+  - `none` — white paper border only; no film edge.
+  - `line` — clean thin black frame, like a printed contact strip.
+  - `carrier` — filed negative-carrier rough edge: a slightly irregular black rebate (default).
+  - `brush` — heavy painterly border with a wide, expressive ragged edge.
+  - `rebate` — subtle notched rebate edge, close to the original frame line.
+
+Both flags are accepted by the main `pimporter` watcher command and by the `render` subcommand.
+
+### render subcommand
+
+Use `render` to preview a style on a single file without importing to Photos:
+
+```bash
+pimporter render in.jpg out.jpg --border 60 --film-style carrier
+```
+
+This is useful for visually comparing styles before committing to a setting for the watcher.
+
 ## Contributing
 
 Feel free to open issues or submit pull requests if you want to contribute!

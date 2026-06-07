@@ -47,6 +47,27 @@ func main() {
 	rootCmd.MarkFlagRequired("watch")
 	rootCmd.MarkFlagRequired("album")
 
+	var renderStyle string
+	var renderBorder int
+	renderCmd := &cobra.Command{
+		Use:   "render <src> <dst>",
+		Short: "Apply a film border to one file and write it (no Photos import)",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !validStyles[renderStyle] {
+				return fmt.Errorf("invalid --film-style %q", renderStyle)
+			}
+			paper := renderBorder
+			if paper <= 0 {
+				paper = 50
+			}
+			return ApplyFilmBorder(args[0], args[1], BorderOptions{PaperPx: paper, Style: renderStyle})
+		},
+	}
+	renderCmd.Flags().StringVar(&renderStyle, "film-style", "carrier", "Film edge style")
+	renderCmd.Flags().IntVarP(&renderBorder, "border", "b", 50, "White paper border width (px)")
+	rootCmd.AddCommand(renderCmd)
+
 	if err := rootCmd.Execute(); err != nil {
 		fmt.Println(err)
 		os.Exit(1)
