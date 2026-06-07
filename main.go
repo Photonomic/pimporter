@@ -110,7 +110,7 @@ func processFile(path, album string, borderEnabled bool, opts BorderOptions) {
 	finalPath := path
 	if borderEnabled {
 		tmp := filepath.Join(os.TempDir(),
-			fmt.Sprintf("pimporter-%d-%s", rand.Int64(), filepath.Base(path)))
+			fmt.Sprintf("pimporter-%x-%s", rand.Uint64(), filepath.Base(path)))
 		if err := ApplyFilmBorder(path, tmp, opts); err != nil {
 			log.Printf("border failed for %s (leaving original untouched): %v", path, err)
 			return
@@ -129,7 +129,9 @@ func processFile(path, album string, borderEnabled bool, opts BorderOptions) {
 }
 
 // waitForStableSize returns true once the file size is unchanged across two
-// consecutive checks, polling up to maxChecks times.
+// consecutive checks. It returns false if the file disappears or never settles
+// within maxChecks polls — a still-growing file is left for a later write event
+// to re-trigger, rather than imported half-written.
 func waitForStableSize(path string, interval time.Duration, maxChecks int) bool {
 	var last int64 = -1
 	for i := 0; i < maxChecks; i++ {
@@ -143,7 +145,7 @@ func waitForStableSize(path string, interval time.Duration, maxChecks int) bool 
 		last = fi.Size()
 		time.Sleep(interval)
 	}
-	return true
+	return false
 }
 
 func deleteFile(filePath string) {
