@@ -28,7 +28,7 @@ func main() {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			borderEnabled := cmd.Flags().Changed("border")
 			if borderEnabled && !validStyles[filmStyle] {
-				return fmt.Errorf("invalid --film-style %q (want none|line|carrier|brush|rebate)", filmStyle)
+				return fmt.Errorf("invalid --film-style %q (want none|line|brush)", filmStyle)
 			}
 			paper := borderSize
 			if paper <= 0 {
@@ -43,7 +43,7 @@ func main() {
 	rootCmd.Flags().StringVarP(&albumName, "album", "a", "", "Album to import JPG files into")
 	rootCmd.Flags().IntVarP(&borderSize, "border", "b", -1, "Add a white paper border N px wide (default 50)")
 	rootCmd.Flags().Lookup("border").NoOptDefVal = "50"
-	rootCmd.Flags().StringVar(&filmStyle, "film-style", "carrier", "Film edge style: none|line|carrier|brush|rebate")
+	rootCmd.Flags().StringVar(&filmStyle, "film-style", "brush", "Film edge style: none|line|brush")
 	rootCmd.MarkFlagRequired("watch")
 	rootCmd.MarkFlagRequired("album")
 
@@ -64,7 +64,7 @@ func main() {
 			return ApplyFilmBorder(args[0], args[1], BorderOptions{PaperPx: paper, Style: renderStyle})
 		},
 	}
-	renderCmd.Flags().StringVar(&renderStyle, "film-style", "carrier", "Film edge style")
+	renderCmd.Flags().StringVar(&renderStyle, "film-style", "brush", "Film edge style: none|line|brush")
 	renderCmd.Flags().IntVarP(&renderBorder, "border", "b", 50, "White paper border width (px)")
 	rootCmd.AddCommand(renderCmd)
 
@@ -75,10 +75,8 @@ func main() {
 }
 
 func watchDirectory(dir, album string, borderEnabled bool, opts BorderOptions) error {
-	if borderEnabled {
-		if _, err := findImageMagick(); err != nil {
-			return err // fail fast: a border was requested but IM is missing
-		}
+	if borderEnabled && !validStyles[opts.Style] {
+		return fmt.Errorf("invalid --film-style %q (want none|line|brush)", opts.Style)
 	}
 
 	watcher, err := fsnotify.NewWatcher()
