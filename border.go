@@ -15,7 +15,7 @@ type BorderOptions struct {
 
 // validStyles is the canonical set of recognized film-edge styles.
 var validStyles = map[string]bool{
-	"none": true, "line": true, "brush": true,
+	"none": true, "line": true, "brush": true, "carrier": true, "frame": true,
 }
 
 // ApplyFilmBorder reads the JPEG at src, renders the configured film border
@@ -23,7 +23,7 @@ var validStyles = map[string]bool{
 // never modified. A fresh random seed makes every call's edge unique.
 func ApplyFilmBorder(src, dst string, opts BorderOptions) error {
 	if !validStyles[opts.Style] {
-		return fmt.Errorf("unknown film-style %q (want none|line|brush)", opts.Style)
+		return fmt.Errorf("unknown film-style %q (want none|line|brush|carrier|frame)", opts.Style)
 	}
 	in, err := os.Open(src)
 	if err != nil {
