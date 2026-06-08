@@ -21,11 +21,15 @@ build:
 	@echo "Building the application..."
 	go build -o $(BUILD_DIR)/$(APP_NAME) $(SRC_DIR)
 
-# Install the application
+# Install the application.
+# Use `install` (not `cp`) so the destination is replaced with a fresh inode.
+# Overwriting a code-signed binary in place leaves macOS with a stale
+# code-signing cache for that inode and the kernel SIGKILLs it on exec
+# ("zsh: killed", exit 137).
 install: build
 	@echo "Installing the application..."
 	@mkdir -p $(BIN_INSTALL_DIR)
-	cp $(BUILD_DIR)/$(APP_NAME) $(BIN_INSTALL_DIR)
+	install -m 0755 $(BUILD_DIR)/$(APP_NAME) $(BIN_INSTALL_DIR)/$(APP_NAME)
 
 # Create the launchctl service file
 create-service:

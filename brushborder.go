@@ -17,36 +17,72 @@ const refWidth = 1400.0
 // a solid even black band, a nearly clean inner edge, a finely-ragged outer
 // edge with light spatter, and solid, slightly-rounded corners.
 type brushParams struct {
-	thick    float64 // solid black band thickness
-	paper    float64 // white paper margin beyond the black
-	ragAmp   float64 // fine outer-edge raggedness amplitude
-	ragWl    float64 // fine raggedness wavelength
-	coarseA  float64 // slow thickness-variation amplitude
-	coarseWl float64 // slow thickness-variation wavelength
-	innerAmp float64 // gentle inner-edge encroachment over the image
-	innerWl  float64 // inner wobble wavelength
-	spatter  float64 // spatter probability per perimeter pixel
-	spReach  float64 // how far spatter throws beyond the edge
-	fleck    int     // spatter fleck radius
+	thick    float64    // solid band thickness
+	paper    float64    // white paper margin beyond the black
+	ragAmp   float64    // fine outer-edge raggedness amplitude
+	ragWl    float64    // fine raggedness wavelength
+	coarseA  float64    // slow thickness-variation amplitude
+	coarseWl float64    // slow thickness-variation wavelength
+	innerAmp float64    // gentle inner-edge encroachment over the image
+	innerWl  float64    // inner wobble wavelength
+	spatter  float64    // spatter probability per perimeter pixel
+	spReach  float64    // how far spatter throws beyond the edge
+	fleck    int        // spatter fleck radius
+	ink      color.RGBA // band colour (black for most; tinted for the film-rebate frame)
+	notches  int        // number of film-edge registration notches (frame style)
+	notchW   float64    // notch base width
+	notchD   float64    // notch depth (intrusion into the image)
+	strokes  int        // stray dotted stroke marks in the border
+	strokeL  float64    // max stroke length
 }
+
+var black = color.RGBA{0, 0, 0, 255}
 
 // paramsForStyle resolves the per-style parameters for a photo of width w.
 func paramsForStyle(style string, w, paperPx int) brushParams {
 	s := float64(w) / refWidth
 	switch style {
 	case "brush":
+		// hand-brushed liquid-emulsion edge (the cow sample)
 		return brushParams{
 			thick: 24 * s, paper: float64(paperPx),
 			ragAmp: 3.4 * s, ragWl: 7 * s,
 			coarseA: 4 * s, coarseWl: 130 * s,
 			innerAmp: 2.2 * s, innerWl: 240 * s,
-			spatter: 0.018, spReach: 7 * s, fleck: int(s + 0.5),
+			spatter: 0.005, spReach: 6 * s, fleck: int(s + 0.5),
+			ink: black,
+		}
+	case "carrier":
+		// filed negative-carrier rebate (the Porsche sample): a thin, SOLID,
+		// nearly-straight black line with CRISP edges — not raggedy. Its
+		// character is gentle low-frequency waviness and asymmetric thickness
+		// (thin on some edges, thicker on others), with a clean inner edge and
+		// effectively no spatter.
+		return brushParams{
+			thick: 11 * s, paper: float64(paperPx),
+			ragAmp: 1 * s, ragWl: 34 * s, // barely-there, low-frequency edge imperfection
+			coarseA: 4 * s, coarseWl: 130 * s, // mild thickness variation -> gentle, mostly straight
+			innerAmp: 0, innerWl: 1,
+			spatter: 0,
+			ink:     black,
+			fleck:   int(s + 0.5),
+			strokes: 6, strokeL: 55 * s, // stray dotted brush/scratch marks
+		}
+	case "frame":
+		// medium-format film rebate (the Warhol sample): a thin, even, tinted
+		// rebate line with registration notches; almost clean edges.
+		return brushParams{
+			thick: 5 * s, paper: float64(paperPx),
+			ragAmp: 1 * s, ragWl: 26 * s,
+			coarseA: 1.2 * s, coarseWl: 300 * s,
+			ink:     color.RGBA{18, 30, 34, 255}, // dark teal film base
+			notches: 3, notchW: 22 * s, notchD: 11 * s,
 		}
 	case "line":
 		// clean thin black frame: no raggedness, spatter or wobble
-		return brushParams{thick: 7 * s, paper: float64(paperPx), fleck: 0}
+		return brushParams{thick: 7 * s, paper: float64(paperPx), ink: black}
 	default: // "none"
-		return brushParams{thick: 0, paper: float64(paperPx), fleck: 0}
+		return brushParams{thick: 0, paper: float64(paperPx)}
 	}
 }
 
@@ -207,18 +243,23 @@ func renderFilmBorder(src image.Image, paperPx int, style string, seed uint64) *
 					m, enc = db, botI[x]
 				}
 				if cov := enc - float64(m) + 0.5; cov > 0 {
-					c = mix(c, color.RGBA{0, 0, 0, 255}, clamp01(cov))
+					c = mix(c, p.ink, clamp01(cov))
 				}
 				dst.Set(x, y, c)
 				continue
 			}
 			cov := clamp01(localThick(x, y) - distRect(x, y) + 0.5)
-			v := uint8(255 * (1 - cov))
-			dst.Set(x, y, color.RGBA{v, v, v, 255})
+			dst.Set(x, y, mix(color.RGBA{255, 255, 255, 255}, p.ink, cov))
 		}
 	}
 
 	addSpatter(dst, rng, p, imgL, imgT, imgR, imgB, topT, botT, lefT, rigT)
+	if p.notches > 0 {
+		addNotches(dst, rng, p, imgL, imgT, imgR, imgB)
+	}
+	if p.strokes > 0 {
+		addStrokes(dst, rng, p, imgL, imgT, imgR, imgB, margin)
+	}
 	return dst
 }
 
@@ -254,6 +295,141 @@ func addSpatter(dst *image.RGBA, rng *rand.Rand, p brushParams, imgL, imgT, imgR
 			fleck(imgR-1+int(rigT[y]+1+rng.Float64()*p.spReach), y)
 		}
 	}
+}
+
+// addNotches draws triangular film-edge registration notches intruding from
+// the frame line into the image (the medium-format rebate look).
+func addNotches(dst *image.RGBA, rng *rand.Rand, p brushParams, imgL, imgT, imgR, imgB int) {
+	w2 := int(p.notchW / 2)
+	d := int(p.notchD)
+	if w2 < 1 || d < 1 {
+		return
+	}
+	hwAt := func(step int) int { return int(float64(w2) * (1 - float64(step)/float64(d))) }
+	for n := 0; n < p.notches; n++ {
+		switch rng.IntN(4) {
+		case 0: // top edge, apex pointing down into the image
+			cx := imgL + w2 + rng.IntN(maxi(1, (imgR-imgL)-2*w2))
+			for s := 0; s < d; s++ {
+				for x := cx - hwAt(s); x <= cx+hwAt(s); x++ {
+					setIn(dst, x, imgT+s, p.ink)
+				}
+			}
+		case 1: // bottom edge
+			cx := imgL + w2 + rng.IntN(maxi(1, (imgR-imgL)-2*w2))
+			for s := 0; s < d; s++ {
+				for x := cx - hwAt(s); x <= cx+hwAt(s); x++ {
+					setIn(dst, x, imgB-1-s, p.ink)
+				}
+			}
+		case 2: // left edge, apex pointing right
+			cy := imgT + w2 + rng.IntN(maxi(1, (imgB-imgT)-2*w2))
+			for s := 0; s < d; s++ {
+				for y := cy - hwAt(s); y <= cy+hwAt(s); y++ {
+					setIn(dst, imgL+s, y, p.ink)
+				}
+			}
+		case 3: // right edge
+			cy := imgT + w2 + rng.IntN(maxi(1, (imgB-imgT)-2*w2))
+			for s := 0; s < d; s++ {
+				for y := cy - hwAt(s); y <= cy+hwAt(s); y++ {
+					setIn(dst, imgR-1-s, y, p.ink)
+				}
+			}
+		}
+	}
+}
+
+// addStrokes lays a few stray brush marks running PARALLEL to the border edges,
+// offset into the paper margin. Each is a small Strassmann-style "hairy brush"
+// (SIGGRAPH 1986): a bundle of bristles swept along the path, each carrying ink
+// that depletes as it travels (so the mark breaks up and fades — dry-brush),
+// with pressure tapering at the ends and per-bristle opacity.
+func addStrokes(dst *image.RGBA, rng *rand.Rand, p brushParams, imgL, imgT, imgR, imgB, margin int) {
+	for n := 0; n < p.strokes; n++ {
+		edge := rng.IntN(4)
+		off := p.thick + 2 + rng.Float64()*math.Max(2, float64(margin)-p.thick-3)
+
+		alen := imgR - imgL
+		if edge >= 2 {
+			alen = imgB - imgT
+		}
+		length := float64(alen) * (0.16 + 0.4*rng.Float64())
+		if length < 6 {
+			continue
+		}
+		base := imgL + rng.IntN(maxi(1, imgR-imgL))
+		if edge >= 2 {
+			base = imgT + rng.IntN(maxi(1, imgB-imgT))
+		}
+
+		// brush bundle: a few bristles across a small width, each with its own
+		// ink load that depletes (some run dry early -> broken streaks).
+		nb := 3 + rng.IntN(4)
+		width := 1.0 + float64(nb)*0.8
+		load := make([]float64, nb)
+		for b := range load {
+			load[b] = 0.7 + 0.6*rng.Float64()
+		}
+		deplete := (0.45 + 0.6*rng.Float64()) / length
+		wander := smoothNoise1D(rng, int(length)+2, math.Max(8, length/3)) // gentle drift
+		taperIn := length * 0.10
+		taperOut := length * 0.35
+
+		for t := 0.0; t < length; t++ {
+			env := smoothstep(0, taperIn, t) * smoothstep(0, taperOut, length-t) // pressure: lift at ends
+			drift := (wander[int(t)] - 0.5) * 2.2
+			for b := 0; b < nb; b++ {
+				load[b] -= deplete * (0.4 + 1.4*rng.Float64()) // uneven, occasionally runs dry
+				if load[b] <= 0.02 {
+					continue
+				}
+				op := load[b] * env * 0.95
+				if op < 0.03 {
+					continue
+				}
+				perp := off + drift + (float64(b)/float64(nb-1)-0.5)*width
+				switch edge {
+				case 0:
+					blendInk(dst, base+int(t), imgT-int(perp), p.ink, op)
+				case 1:
+					blendInk(dst, base+int(t), imgB+int(perp), p.ink, op)
+				case 2:
+					blendInk(dst, imgL-int(perp), base+int(t), p.ink, op)
+				default:
+					blendInk(dst, imgR+int(perp), base+int(t), p.ink, op)
+				}
+			}
+		}
+	}
+}
+
+func blendInk(dst *image.RGBA, x, y int, ink color.RGBA, op float64) {
+	if x < 0 || y < 0 || x >= dst.Rect.Dx() || y >= dst.Rect.Dy() {
+		return
+	}
+	dst.SetRGBA(x, y, mix(dst.RGBAAt(x, y), ink, clamp01(op)))
+}
+
+func setIn(dst *image.RGBA, x, y int, c color.RGBA) {
+	if x >= 0 && y >= 0 && x < dst.Rect.Dx() && y < dst.Rect.Dy() {
+		dst.SetRGBA(x, y, c)
+	}
+}
+
+func maxi(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func smoothstep(lo, hi, x float64) float64 {
+	if hi <= lo {
+		return 1
+	}
+	t := clamp01((x - lo) / (hi - lo))
+	return t * t * (3 - 2*t)
 }
 
 func clamp01(v float64) float64 {

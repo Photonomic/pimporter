@@ -75,7 +75,7 @@ launchctl unload ~/Library/LaunchAgents/com.yourusername.photoimporter.plist
 
 ## Film borders
 
-pimporter can composite a darkroom-style border around each image before importing it into Photos. The border is generated in pure Go — there are no external dependencies. The brush style is a physical model derived from real liquid-emulsion / painted-developer prints: a solid black band with a clean inner edge, a finely-ragged outer edge with light spatter, and solid rounded corners. Every photo gets a unique edge.
+pimporter can composite a darkroom-style border around each image before importing it into Photos. The border is generated in pure Go — there are no external dependencies. Each style is modelled on a real reference print (measured, not guessed), and every photo gets a unique edge.
 
 ### Flags
 
@@ -83,7 +83,9 @@ pimporter can composite a darkroom-style border around each image before importi
 - `--film-style NAME` — selects the film-edge style between the image and the white paper border. Accepted values:
   - `none` — white paper border only; no film edge.
   - `line` — clean thin black frame, like a printed contact strip.
-  - `brush` — hand-brushed darkroom edge: solid black band, finely-ragged outer edge, light spatter (default).
+  - `brush` — hand-brushed liquid-emulsion edge (default): solid black band, finely-ragged outer edge, light spatter, solid rounded corners.
+  - `carrier` — filed negative-carrier rebate: a thin, crisp, mostly-straight black line of gently-varying thickness, with stray dry-brush stroke marks (a Strassmann hairy-brush model: bristles with depleting ink) running alongside the frame.
+  - `frame` — medium-format film rebate: a thin, even, slightly teal-tinted line with triangular registration notches.
 
 Both flags are accepted by the main `pimporter` watcher command and by the `render` subcommand.
 
