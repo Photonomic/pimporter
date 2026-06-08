@@ -27,3 +27,21 @@ func TestDebouncer_CollapsesRapidTriggers(t *testing.T) {
 		t.Errorf("expected 1 collapsed call, got %d", calls["a.jpg"])
 	}
 }
+
+func TestClaim_PreventsDuplicateProcessing(t *testing.T) {
+	if !claim("/x/a.jpg") {
+		t.Fatal("first claim should succeed")
+	}
+	if claim("/x/a.jpg") {
+		t.Fatal("second claim of an in-flight path must fail (prevents double-bordering)")
+	}
+	if !claim("/x/b.jpg") {
+		t.Fatal("a different path should claim independently")
+	}
+	release("/x/a.jpg")
+	if !claim("/x/a.jpg") {
+		t.Fatal("claim should succeed again after release")
+	}
+	release("/x/a.jpg")
+	release("/x/b.jpg")
+}
