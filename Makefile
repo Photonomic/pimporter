@@ -4,11 +4,11 @@
 APP_NAME = pimporter
 SRC_DIR = .
 BUILD_DIR = bin
-PLIST_FILE = com.Photonomic.photoimporter.plist
+PLIST_FILE = com.Photonomic.pimporter.plist
 INSTALL_DIR = ~/Library/LaunchAgents
 BIN_INSTALL_DIR = /usr/local/bin
 WATCH_DIR = /Users/matt/Pictures/Leica/Exports  # <<<<<<  Change this to your desired directory >>>>>>>
-ALBUM_NAME = "InstagramMe"   # <<<<< CHANGE THIS TO YOUR ALBUM NAME >>>>>>>>
+ALBUM_NAME = InstagramMe   # <<<<< CHANGE THIS TO YOUR ALBUM NAME >>>>>>>>
 
 # Targets
 .PHONY: all build install create-service clean
@@ -35,7 +35,7 @@ create-service:
 	echo '<plist version="1.0">' >> ~/Library/LaunchAgents/$(PLIST_FILE)
 	echo '<dict>' >> ~/Library/LaunchAgents/$(PLIST_FILE)
 	echo '    <key>Label</key>' >> ~/Library/LaunchAgents/$(PLIST_FILE)
-	echo '    <string>com.Photonomic.photoimporter</string>' >> ~/Library/LaunchAgents/$(PLIST_FILE)
+	echo '    <string>com.Photonomic.pimporter</string>' >> ~/Library/LaunchAgents/$(PLIST_FILE)
 	echo '    <key>ProgramArguments</key>' >> ~/Library/LaunchAgents/$(PLIST_FILE)
 	echo '    <array>' >> ~/Library/LaunchAgents/$(PLIST_FILE)
 	echo '        <string>$(BIN_INSTALL_DIR)/$(APP_NAME)</string>' >> ~/Library/LaunchAgents/$(PLIST_FILE)

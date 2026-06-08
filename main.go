@@ -1,113 +1,204 @@
 package main
 
 import (
-    "fmt"
-    "log"
-    "os"
-    "os/exec"
-    "path/filepath"
-    "github.com/fsnotify/fsnotify"
-    "github.com/spf13/cobra"
+	"fmt"
+	"log"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/fsnotify/fsnotify"
+	"github.com/spf13/cobra"
 )
 
 var (
-    watchDir  string
-    albumName string
+	watchDir   string
+	albumName  string
+	borderSize int
+	filmStyle  string
 )
 
 func main() {
-    var rootCmd = &cobra.Command{
-        Use:   "pimporter",
-        Short: "A tool to import JPG files into a specific album in Photos on macOS",
-        Run: func(cmd *cobra.Command, args []string) {
-            if err := watchDirectory(watchDir); err != nil {
-                log.Fatalf("Error watching directory: %v", err)
-            }
-        },
-    }
+	rootCmd := &cobra.Command{
+		Use:   "pimporter",
+		Short: "Import JPG files into a Photos album on macOS, with optional film borders",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			borderEnabled := cmd.Flags().Changed("border")
+			if borderEnabled && !validStyles[filmStyle] {
+				return fmt.Errorf("invalid --film-style %q (want none|line|brush)", filmStyle)
+			}
+			paper := borderSize
+			if paper <= 0 {
+				paper = 50
+			}
+			opts := BorderOptions{PaperPx: paper, Style: filmStyle}
+			return watchDirectory(watchDir, albumName, borderEnabled, opts)
+		},
+	}
 
-    rootCmd.Flags().StringVarP(&watchDir, "watch", "w", "", "Directory to watch for JPG files")
-    rootCmd.Flags().StringVarP(&albumName, "album", "a", "", "Album to import JPG files into")
-    rootCmd.MarkFlagRequired("watch")
-    rootCmd.MarkFlagRequired("album")
+	rootCmd.Flags().StringVarP(&watchDir, "watch", "w", "", "Directory to watch for JPG files")
+	rootCmd.Flags().StringVarP(&albumName, "album", "a", "", "Album to import JPG files into")
+	rootCmd.Flags().IntVarP(&borderSize, "border", "b", -1, "Add a white paper border N px wide (default 50)")
+	rootCmd.Flags().Lookup("border").NoOptDefVal = "50"
+	rootCmd.Flags().StringVar(&filmStyle, "film-style", "brush", "Film edge style: none|line|brush")
+	rootCmd.MarkFlagRequired("watch")
+	rootCmd.MarkFlagRequired("album")
 
-    if err := rootCmd.Execute(); err != nil {
-        fmt.Println(err)
-        os.Exit(1)
-    }
+	var renderStyle string
+	var renderBorder int
+	renderCmd := &cobra.Command{
+		Use:   "render <src> <dst>",
+		Short: "Apply a film border to one file and write it (no Photos import)",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !validStyles[renderStyle] {
+				return fmt.Errorf("invalid --film-style %q", renderStyle)
+			}
+			paper := renderBorder
+			if paper <= 0 {
+				paper = 50
+			}
+			return ApplyFilmBorder(args[0], args[1], BorderOptions{PaperPx: paper, Style: renderStyle})
+		},
+	}
+	renderCmd.Flags().StringVar(&renderStyle, "film-style", "brush", "Film edge style: none|line|brush")
+	renderCmd.Flags().IntVarP(&renderBorder, "border", "b", 50, "White paper border width (px)")
+	rootCmd.AddCommand(renderCmd)
+
+	if err := rootCmd.Execute(); err != nil {
+		fmt.Println(err)
+		os.Exit(1)
+	}
 }
 
-func watchDirectory(dir string) error {
-    watcher, err := fsnotify.NewWatcher()
-    if err != nil {
-        return err
-    }
-    defer watcher.Close()
+func watchDirectory(dir, album string, borderEnabled bool, opts BorderOptions) error {
+	if borderEnabled && !validStyles[opts.Style] {
+		return fmt.Errorf("invalid --film-style %q (want none|line|brush)", opts.Style)
+	}
 
-    done := make(chan bool)
+	watcher, err := fsnotify.NewWatcher()
+	if err != nil {
+		return err
+	}
+	defer watcher.Close()
 
-    go func() {
-        for {
-            select {
-            case event, ok := <-watcher.Events:
-                if !ok {
-                    return
-                }
-                if event.Op&fsnotify.Write == fsnotify.Write || event.Op&fsnotify.Create == fsnotify.Create {
-                    if filepath.Ext(event.Name) == ".jpg" {
-                        fmt.Printf("Detected change in: %s\n", event.Name)
-                        if importToPhotos(event.Name, albumName) {
-                            deleteFile(event.Name)
-                        }
-                    }
-                }
-            case err, ok := <-watcher.Errors:
-                if !ok {
-                    return
-                }
-                log.Println("Error:", err)
-            }
-        }
-    }()
+	d := newDebouncer(750*time.Millisecond, func(path string) {
+		processFile(path, album, borderEnabled, opts)
+	})
 
-    err = watcher.Add(dir)
-    if err != nil {
-        return err
-    }
-    <-done
-    return nil
+	go func() {
+		for {
+			select {
+			case event, ok := <-watcher.Events:
+				if !ok {
+					return
+				}
+				if event.Op&(fsnotify.Write|fsnotify.Create) == 0 {
+					continue
+				}
+				ext := strings.ToLower(filepath.Ext(event.Name))
+				if ext == ".jpg" || ext == ".jpeg" {
+					d.trigger(event.Name)
+				}
+			case err, ok := <-watcher.Errors:
+				if !ok {
+					return
+				}
+				log.Println("watch error:", err)
+			}
+		}
+	}()
+
+	if err := watcher.Add(dir); err != nil {
+		return err
+	}
+	select {} // block forever
 }
 
-func importToPhotos(filePath, album string) bool {
-    // Using AppleScript to import into a specific album
-    script := fmt.Sprintf(`
-      tell application "Photos"
-        set thisAlbum to album "%s"
-        set albumExists to (count (albums whose name is thisAlbum)) > 0
-        if albumExists then
-          set regAlb to make new album named thisAlbum
-        end if
-        
-        import POSIX file "%s" into thisAlbum
-      end tell`, album, filePath)
+// processFile borders (optionally) and imports a single file, deleting the
+// original only after a successful import. The source is never modified.
+func processFile(path, album string, borderEnabled bool, opts BorderOptions) {
+	if !waitForStableSize(path, 300*time.Millisecond, 10) {
+		log.Printf("file never settled, skipping: %s", path)
+		return
+	}
 
-    cmd := exec.Command("osascript", "-e", script)
-    err := cmd.Run()
-    if err != nil {
-        log.Printf("Failed to import %s into album '%s': %v", filePath, album, err)
-        return false
-    } else {
-        fmt.Printf("Successfully imported %s into album '%s'\n", filePath, album)
-        return true
-    }
+	finalPath := path
+	if borderEnabled {
+		tmp := filepath.Join(os.TempDir(),
+			fmt.Sprintf("pimporter-%x-%s", rand.Uint64(), filepath.Base(path)))
+		if err := ApplyFilmBorder(path, tmp, opts); err != nil {
+			log.Printf("border failed for %s (leaving original untouched): %v", path, err)
+			return
+		}
+		defer os.Remove(tmp)
+		finalPath = tmp
+	}
+
+	fmt.Printf("Importing: %s\n", path)
+	if err := importToPhotos(finalPath, album); err != nil {
+		log.Printf("import failed for %s: %v", path, err)
+		return
+	}
+	fmt.Printf("Imported %s into album %q\n", path, album)
+	deleteFile(path) // delete the original only on success
+}
+
+// waitForStableSize returns true once the file size is unchanged across two
+// consecutive checks. It returns false if the file disappears or never settles
+// within maxChecks polls — a still-growing file is left for a later write event
+// to re-trigger, rather than imported half-written.
+func waitForStableSize(path string, interval time.Duration, maxChecks int) bool {
+	var last int64 = -1
+	for i := 0; i < maxChecks; i++ {
+		fi, err := os.Stat(path)
+		if err != nil {
+			return false
+		}
+		if fi.Size() == last {
+			return true
+		}
+		last = fi.Size()
+		time.Sleep(interval)
+	}
+	return false
 }
 
 func deleteFile(filePath string) {
-    err := os.Remove(filePath)
-    if err != nil {
-        log.Printf("Failed to delete %s: %v", filePath, err)
-    } else {
-        fmt.Printf("Successfully deleted %s\n", filePath)
-    }
+	err := os.Remove(filePath)
+	if err != nil {
+		log.Printf("Failed to delete %s: %v", filePath, err)
+	} else {
+		fmt.Printf("Successfully deleted %s\n", filePath)
+	}
 }
 
+// debouncer collapses rapid repeated triggers for the same path into a single
+// callback fired after the path has been quiet for `delay`.
+type debouncer struct {
+	mu     sync.Mutex
+	timers map[string]*time.Timer
+	delay  time.Duration
+	fn     func(string)
+}
+
+func newDebouncer(delay time.Duration, fn func(string)) *debouncer {
+	return &debouncer{timers: map[string]*time.Timer{}, delay: delay, fn: fn}
+}
+
+func (d *debouncer) trigger(path string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if t, ok := d.timers[path]; ok {
+		t.Stop()
+	}
+	d.timers[path] = time.AfterFunc(d.delay, func() {
+		d.mu.Lock()
+		delete(d.timers, path)
+		d.mu.Unlock()
+		d.fn(path)
+	})
+}
