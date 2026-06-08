@@ -100,7 +100,8 @@ func watchDirectory(dir, album string, borderEnabled bool, opts BorderOptions) e
 					continue
 				}
 				ext := strings.ToLower(filepath.Ext(event.Name))
-				if ext == ".jpg" || ext == ".jpeg" {
+				if (ext == ".jpg" || ext == ".jpeg") &&
+					!strings.HasPrefix(filepath.Base(event.Name), tempPrefix) {
 					d.trigger(event.Name)
 				}
 			case err, ok := <-watcher.Errors:
@@ -118,9 +119,43 @@ func watchDirectory(dir, album string, borderEnabled bool, opts BorderOptions) e
 	select {} // block forever
 }
 
+// tempPrefix marks pimporter's intermediate bordered files.
+const tempPrefix = "pimporter-"
+
+// inFlight guards against processing the same path more than once at a time —
+// e.g. an exporter that writes the image and then touches its metadata,
+// emitting a second event while the first border+import is still running.
+var (
+	inFlightMu sync.Mutex
+	inFlight   = map[string]bool{}
+)
+
+func claim(path string) bool {
+	inFlightMu.Lock()
+	defer inFlightMu.Unlock()
+	if inFlight[path] {
+		return false
+	}
+	inFlight[path] = true
+	return true
+}
+
+func release(path string) {
+	inFlightMu.Lock()
+	delete(inFlight, path)
+	inFlightMu.Unlock()
+}
+
 // processFile borders (optionally) and imports a single file, deleting the
-// original only after a successful import. The source is never modified.
+// original only after a successful import. The source is never modified, and
+// the bordered copy is written to the system temp dir — never the watched
+// directory — so it can never be re-imported or double-bordered.
 func processFile(path, album string, borderEnabled bool, opts BorderOptions) {
+	if !claim(path) {
+		return // already being processed — avoids duplicate / double-bordered imports
+	}
+	defer release(path)
+
 	if !waitForStableSize(path, 300*time.Millisecond, 10) {
 		log.Printf("file never settled, skipping: %s", path)
 		return
@@ -129,7 +164,7 @@ func processFile(path, album string, borderEnabled bool, opts BorderOptions) {
 	finalPath := path
 	if borderEnabled {
 		tmp := filepath.Join(os.TempDir(),
-			fmt.Sprintf("pimporter-%x-%s", rand.Uint64(), filepath.Base(path)))
+			fmt.Sprintf("%s%x-%s", tempPrefix, rand.Uint64(), filepath.Base(path)))
 		if err := ApplyFilmBorder(path, tmp, opts); err != nil {
 			log.Printf("border failed for %s (leaving original untouched): %v", path, err)
 			return
