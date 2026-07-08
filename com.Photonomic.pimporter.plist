@@ -11,6 +11,9 @@
         <string>/Users/matt/Pictures/Leica/Exports</string>
         <string>--album</string>
         <string>InstagramMe</string>
+        <string>--film-style</string>
+        <string>brush</string>
+        <string>--border=50</string>
     </array>
     <key>RunAtLoad</key>
     <true/>
